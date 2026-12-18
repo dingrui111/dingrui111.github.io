@@ -198,6 +198,45 @@
     });
   }
 
+  /* ---------- visitor counter ---------- */
+
+  // Busuanzi injects raw integers into the two footer spans. Add thousands
+  // separators as soon as they land and only then reveal the counter, so a
+  // blocked or unreachable counter service leaves no broken footer behind.
+  var visitBox = document.getElementById('foot-visits');
+  var visitUv = document.getElementById('busuanzi_value_site_uv');
+  var visitPv = document.getElementById('busuanzi_value_site_pv');
+
+  if (visitBox && visitUv && visitPv) {
+    var groupDigits = function (raw) {
+      return raw.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    };
+
+    var syncVisits = function () {
+      var uv = (visitUv.textContent || '').trim();
+      var pv = (visitPv.textContent || '').trim();
+      if (!/^\d+$/.test(uv) || !/^\d+$/.test(pv)) return;
+      visitUv.textContent = groupDigits(uv);
+      visitPv.textContent = groupDigits(pv);
+      visitBox.classList.add('is-ready');
+    };
+
+    if ('MutationObserver' in window) {
+      var visitWatcher = new MutationObserver(syncVisits);
+      visitWatcher.observe(visitUv, { childList: true, characterData: true, subtree: true });
+      visitWatcher.observe(visitPv, { childList: true, characterData: true, subtree: true });
+      syncVisits();
+    } else {
+      var visitTries = 0;
+      var visitTimer = setInterval(function () {
+        syncVisits();
+        if (visitBox.classList.contains('is-ready') || ++visitTries > 24) {
+          clearInterval(visitTimer);
+        }
+      }, 500);
+    }
+  }
+
   /* ---------- year ---------- */
 
   var year = document.getElementById('year');
