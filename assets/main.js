@@ -200,41 +200,67 @@
 
   /* ---------- visitor counter ---------- */
 
-  // Busuanzi injects raw integers into the two footer spans. Add thousands
-  // separators as soon as they land and only then reveal the counter, so a
-  // blocked or unreachable counter service leaves no broken footer behind.
+  // Counts come from Busuanzi's public JSONP endpoint. The service answers
+  // with a 502 often enough that a single request is a coin flip, so failed
+  // attempts are retried with a fresh callback name. The footer stat stays
+  // hidden until real numbers arrive, so a dead service leaves no trace.
   var visitBox = document.getElementById('foot-visits');
   var visitUv = document.getElementById('busuanzi_value_site_uv');
   var visitPv = document.getElementById('busuanzi_value_site_pv');
 
   if (visitBox && visitUv && visitPv) {
+    var VISIT_ENDPOINT = 'https://busuanzi.ibruce.info/busuanzi?jsonpCallback=';
+    var VISIT_RETRY_MS = [1200, 2500, 4000, 6000];
+
     var groupDigits = function (raw) {
       return raw.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
     };
 
-    var syncVisits = function () {
-      var uv = (visitUv.textContent || '').trim();
-      var pv = (visitPv.textContent || '').trim();
-      if (!/^\d+$/.test(uv) || !/^\d+$/.test(pv)) return;
-      visitUv.textContent = groupDigits(uv);
-      visitPv.textContent = groupDigits(pv);
+    var showVisits = function (data) {
+      var uv = data ? parseInt(data.site_uv, 10) : NaN;
+      var pv = data ? parseInt(data.site_pv, 10) : NaN;
+      if (isNaN(uv) || isNaN(pv)) return false;
+      visitUv.textContent = groupDigits(String(uv));
+      visitPv.textContent = groupDigits(String(pv));
       visitBox.classList.add('is-ready');
+      return true;
     };
 
-    if ('MutationObserver' in window) {
-      var visitWatcher = new MutationObserver(syncVisits);
-      visitWatcher.observe(visitUv, { childList: true, characterData: true, subtree: true });
-      visitWatcher.observe(visitPv, { childList: true, characterData: true, subtree: true });
-      syncVisits();
-    } else {
-      var visitTries = 0;
-      var visitTimer = setInterval(function () {
-        syncVisits();
-        if (visitBox.classList.contains('is-ready') || ++visitTries > 24) {
-          clearInterval(visitTimer);
+    var requestVisits = function (attempt) {
+      var callback = '__bszVisit' + attempt + '_' + Date.now();
+      var script = document.createElement('script');
+      var settled = false;
+      var timer;
+
+      var settle = function (ok) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        script.onload = script.onerror = null;
+        if (script.parentNode) script.parentNode.removeChild(script);
+        try { delete window[callback]; } catch (err) { window[callback] = undefined; }
+        if (ok) return;
+        if (attempt < VISIT_RETRY_MS.length) {
+          setTimeout(function () { requestVisits(attempt + 1); }, VISIT_RETRY_MS[attempt]);
         }
-      }, 500);
-    }
+      };
+
+      window[callback] = function (data) {
+        settle(showVisits(data));
+      };
+
+      // A 502 error page is blocked as a script (onerror) or executes without
+      // calling back (onload); both mean "try again".
+      script.onerror = function () { settle(false); };
+      script.onload = function () { settle(false); };
+      timer = setTimeout(function () { settle(false); }, 8000);
+
+      script.async = true;
+      script.src = VISIT_ENDPOINT + callback;
+      (document.head || document.documentElement).appendChild(script);
+    };
+
+    requestVisits(0);
   }
 
   /* ---------- year ---------- */
